@@ -1,0 +1,136 @@
+# # Starter pipeline
+# # Start with a minimal pipeline that you can customize to build and deploy your code.
+# # Add steps that build, run tests, deploy, and more:
+# # https://aka.ms/yaml
+
+# trigger:
+# - master
+
+# pool:
+#   name: ATSD_Pool1
+#   vmImage: 'windows-latest'
+
+# # mudanças
+# variables:
+#   CI: true
+
+# steps:
+# - task: NodeTool@0
+#   inputs:
+#     versionSpec: '20.x'
+#   displayName: 'Install Node.js'
+
+# - script: 
+#     npm install -g pnpm@latest
+#   displayName: 'Install pnpm'
+
+# - script: 
+#     pnpm install --no-frozen-lockfile
+#   displayName: 'Install dependencies'
+
+# - script: |
+#     pnpm build
+#   displayName: 'Build project'
+   
+
+# - script: dir /s dist
+#   displayName: 'Check Next.js Build Output' 
+  
+# - task: CopyFiles@2
+#   inputs:
+#     sourceFolder: '$(Build.SourcesDirectory)/dist'
+#     contents: '**'
+#     targetFolder: '$(Build.ArtifactStagingDirectory)/dist'
+#   displayName: 'Copy Build Output'
+
+# - task: PublishPipelineArtifact@1
+#   inputs:
+#     artifactName: Web
+#     targetPath: '$(Build.ArtifactStagingDirectory)'
+#     publishLocation: 'pipeline'
+#   displayName: 'Publish npm artifact'
+
+# - task: ArchiveFiles@2
+#   inputs:
+#     rootFolderOrFile: '$(Build.ArtifactStagingDirectory)'
+#     includeRootFolder: false
+#     archiveType: 'zip'
+#     archiveFile: '$(Build.ArtifactStagingDirectory)/$(Build.BuildId).zip'
+#     replaceExistingArchive: true
+
+# ##This creates a Publish Artifact or 'package' that wraps the above zip file
+# ##and can be manipulated and understood by Azure Devops as a deployable
+# ##artifact, adds it to the build's ArtifactsStagingDirectory. The
+# ##default name is called 'drop' but you can change it to something else 
+
+# - task: PublishBuildArtifacts@1
+#   inputs:
+#     PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+#     ArtifactName: 'drop'
+#     publishLocation: 'Container'
+trigger:
+- master
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  CI: true
+  NODE_OPTIONS: '--max_old_space_size=4096'
+  PNPM_STORE_PATH: '$(Pipeline.Workspace)/.pnpm-store'
+
+steps:
+- task: NodeTool@0
+  inputs:
+    versionSpec: '20.x'
+  displayName: 'Install Node.js'
+
+- script: npm install -g pnpm@10.23.0
+  displayName: 'Install pnpm'
+
+- script: |
+    mkdir -p $(PNPM_STORE_PATH)
+    pnpm config set store-dir $(PNPM_STORE_PATH)
+  displayName: 'Configure pnpm store'
+
+- task: Cache@2
+  inputs:
+    key: 'pnpm | "$(Agent.OS)" | pnpm-lock.yaml'
+    restoreKeys: |
+      pnpm | "$(Agent.OS)"
+    path: $(PNPM_STORE_PATH)
+  displayName: 'Cache pnpm'
+
+- script: pnpm install --frozen-lockfile
+  displayName: 'Install dependencies'
+
+- script: node -v && pnpm -v && pnpm exec biome --version
+  displayName: 'Versions'
+
+- script: pnpm exec biome check . --max-diagnostics=none
+  displayName: 'Biome check'
+
+- script: pnpm run type-check
+  displayName: 'Type checking'
+
+- script: pnpm build
+  displayName: 'Build project'
+
+- script: ls -R dist
+  displayName: 'Check Build Output'
+
+- script: |
+    cp web.config dist/web.config
+  displayName: 'Copy web.config to dist'
+  
+- task: CopyFiles@2
+  inputs:
+    sourceFolder: '$(Build.SourcesDirectory)/dist'
+    contents: '**'
+    targetFolder: '$(Build.ArtifactStagingDirectory)/dist'
+
+- task: PublishPipelineArtifact@1
+  inputs:
+    artifactName: 'Web'
+    targetPath: '$(Build.ArtifactStagingDirectory)'
+
