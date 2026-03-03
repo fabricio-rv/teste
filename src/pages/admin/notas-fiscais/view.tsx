@@ -1,4 +1,3 @@
-// src/pages/admin/notas-fiscais/view.tsx
 import type { RangeKeyDict } from "react-date-range";
 import { Controller } from "react-hook-form";
 import { useParams } from "react-router-dom";
@@ -7,7 +6,14 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { useLybberxomieViewModel } from "./viewmodel";
 
 export function NotasFiscaisView() {
@@ -30,7 +36,7 @@ export function NotasFiscaisView() {
   } = viewModel;
 
   const isInitialPage = currentPage === 1;
-  const isLastPage = totalPages > 0 ? currentPage >= totalPages : true;
+  const isLastPage = currentPage >= Math.ceil(totalPages);
 
   return (
     <Card className="p-4">
@@ -82,7 +88,9 @@ export function NotasFiscaisView() {
                       },
                     ]
                   }
-                  onChange={(ranges: RangeKeyDict) => field.onChange([ranges.selection])}
+                  onChange={(ranges: RangeKeyDict) => {
+                    field.onChange([ranges.selection]);
+                  }}
                 />
               )}
             />
@@ -148,7 +156,7 @@ export function NotasFiscaisView() {
 
         <div className="flex items-center justify-end space-x-2 pt-8">
           <div className="flex-1 text-sm text-muted-foreground">
-            Página {currentPage} de {Math.max(totalPages, 1)}
+            Página {currentPage} de {Math.ceil(totalPages)}
           </div>
           <div className="space-x-2">
             <Button

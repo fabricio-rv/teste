@@ -1,12 +1,11 @@
-// src/pages/admin/notas-fiscais/viewmodel.ts
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import toast from "react-hot-toast";
 import { useSessionStore } from "@/context/zustand";
 import { useFiscalService } from "@/services/fiscal";
-import { formatDateToYYYYMMDD } from "@/utils/format";
 import { MapNotaFiscalToNotaFiscalTable } from "./map";
 import type { NotaFiscalTableRow } from "./types";
+import { formatDateToYYYYMMDD } from "@/utils/format";
 
 type FormValues = {
   search: string;
@@ -53,11 +52,59 @@ export function useLybberxomieViewModel(cnpj?: string) {
 
   const currentFilters = useRef<{
     search?: string;
-    startDate?: string;
-    endDate?: string;
+    dataInicio?: string;
+    dataFim?: string;
   }>({});
 
   const debounceTimeout = useRef<NodeJS.Timeout | null>(null);
+  const blockDebounceRef = useRef(false);
+  const lastSearchRef = useRef<string>("");
+
+  const [numericAll, setNumericAll] = useState<NotaFiscalTableRow[] | null>(null);
+  const [numericDigits, setNumericDigits] = useState<string | null>(null);
+
+  const paginate = (list: NotaFiscalTableRow[], page: number) => {
+    const start = (page - 1) * itemsPerPage;
+    const end = start + itemsPerPage;
+    return list.slice(start, end);
+  };
+
+  const fetchAllPagesForNumeric = useCallback(
+    async (digits: string, dataInicio?: string, dataFim?: string) => {
+      const first = await listarNotasFiscais({
+        search: undefined,
+        itensPorPagina: itemsPerPage,
+        pagina: 1,
+        dataInicio,
+        dataFim,
+        CnpjPrestador: cnpj ? String(cnpj) : undefined,
+      });
+
+      const firstRows = MapNotaFiscalToNotaFiscalTable(first.dados) || [];
+      const pages = first.totalPages ?? 1;
+
+      const all: NotaFiscalTableRow[] = [...firstRows];
+
+      for (let p = 2; p <= pages; p++) {
+        const resp = await listarNotasFiscais({
+          search: undefined,
+          itensPorPagina: itemsPerPage,
+          pagina: p,
+          dataInicio,
+          dataFim,
+          CnpjPrestador: cnpj ? String(cnpj) : undefined,
+        });
+
+        const rows = MapNotaFiscalToNotaFiscalTable(resp.dados) || [];
+        all.push(...rows);
+      }
+
+      const filtered = filterByNumeroContains(all, digits);
+
+      return filtered;
+    },
+    [listarNotasFiscais, cnpj],
+  );
 
   const loadNotasFiscais = useCallback(
     async (page: number, searchTerm?: string, startDate?: string, endDate?: string) => {
@@ -66,56 +113,68 @@ export function useLybberxomieViewModel(cnpj?: string) {
 
       try {
         const rawSearch = normalizeSearchTerm(searchTerm);
-        const numeroDigits = isDigitsOnly(rawSearch) ? rawSearch : undefined;
-
-        // se for numero (ex: "376" ou "7"), não envia search pra api
-        // filtro por "contem" no campo numero.
-        const apiSearch = numeroDigits ? undefined : rawSearch;
+        const digits = isDigitsOnly(rawSearch) ? rawSearch : null;
 
         currentFilters.current = {
           search: rawSearch,
-          startDate,
-          endDate,
+          dataInicio: startDate,
+          dataFim: endDate,
         };
 
-        const response = await listarNotasFiscais({
-          search: apiSearch,
-          size: itemsPerPage,
-          page,
-          startDate,
-          endDate,
-          cnpjPrestador: Number(cnpj),
-        });
+        if (digits) {
+          if (
+            numericAll &&
+            numericDigits === digits &&
+            currentFilters.current.dataInicio === startDate &&
+            currentFilters.current.dataFim === endDate
+          ) {
+            setNotasFiscais(paginate(numericAll, page));
+            setCurrentPage(page);
+            setTotalData(numericAll.length);
+            setTotalPages(Math.max(Math.ceil(numericAll.length / itemsPerPage), 1));
+            return;
+          }
 
-        const notas = MapNotaFiscalToNotaFiscalTable(response.dados) || [];
+          const filteredAll = await fetchAllPagesForNumeric(digits, startDate, endDate);
 
-        if (numeroDigits) {
-          const filtered = filterByNumeroContains(notas, numeroDigits);
-          setNotasFiscais(filtered);
+          setNumericAll(filteredAll);
+          setNumericDigits(digits);
+
+          setNotasFiscais(paginate(filteredAll, 1));
           setCurrentPage(1);
-          setTotalData(filtered.length);
-          setTotalPages(1);
+          setTotalData(filteredAll.length);
+          setTotalPages(Math.max(Math.ceil(filteredAll.length / itemsPerPage), 1));
           return;
         }
 
-        setNotasFiscais(notas);
-        setCurrentPage(page);
-        const apiTotal = typeof response.total === "number" ? response.total : 0;
-        const effectiveTotal = apiTotal === 0 && notas.length > 0 ? notas.length : apiTotal;
+        setNumericAll(null);
+        setNumericDigits(null);
 
-        setTotalData(effectiveTotal);
-        setTotalPages(Math.ceil(effectiveTotal / itemsPerPage));
+        const response = await listarNotasFiscais({
+          search: rawSearch,
+          itensPorPagina: itemsPerPage,
+          pagina: page,
+          dataInicio: startDate,
+          dataFim: endDate,
+          CnpjPrestador: cnpj ? String(cnpj) : undefined,
+        });
+
+        const notas = MapNotaFiscalToNotaFiscalTable(response.dados) || [];
+        setNotasFiscais(notas);
+
+        setCurrentPage(response.pageNumber ?? page);
+        setTotalData(response.total);
+        setTotalPages(response.totalPages ?? Math.ceil(response.total / itemsPerPage));
       } catch (err) {
         const message = err instanceof Error ? err.message : "Falha ao buscar notas fiscais";
         setError(message);
         toast.error(message);
-        // biome-ignore lint/suspicious/noConsole: troubleshooting
         console.error("Erro ao carregar notas fiscais:", err);
       } finally {
         setLoading(false);
       }
     },
-    [listarNotasFiscais, cnpj],
+    [listarNotasFiscais, cnpj, numericAll, numericDigits, fetchAllPagesForNumeric],
   );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: intentional one-time load
@@ -125,12 +184,18 @@ export function useLybberxomieViewModel(cnpj?: string) {
 
   useEffect(() => {
     const subscription = watch((value) => {
+      if (blockDebounceRef.current) return;
+
+      const nextSearch = String(value.search ?? "");
+      if (nextSearch === lastSearchRef.current) return;
+      lastSearchRef.current = nextSearch;
+
       if (debounceTimeout.current) clearTimeout(debounceTimeout.current);
 
       debounceTimeout.current = setTimeout(() => {
-        loadNotasFiscais(1, value.search, currentFilters.current.startDate, currentFilters.current.endDate);
+        loadNotasFiscais(1, value.search, currentFilters.current.dataInicio, currentFilters.current.dataFim);
         setCurrentPage(1);
-      }, 500);
+      },);
     });
 
     return () => {
@@ -141,17 +206,11 @@ export function useLybberxomieViewModel(cnpj?: string) {
 
   const handlePageChange = useCallback(
     (newPage: number) => {
-      const rawSearch = normalizeSearchTerm(currentFilters.current.search);
-      if (isDigitsOnly(rawSearch)) {
-        // filtro por numero em modo sempre "1 página"
-        return;
-      }
-
       loadNotasFiscais(
         newPage,
         currentFilters.current.search,
-        currentFilters.current.startDate,
-        currentFilters.current.endDate,
+        currentFilters.current.dataInicio,
+        currentFilters.current.dataFim,
       );
     },
     [loadNotasFiscais],
@@ -166,21 +225,31 @@ export function useLybberxomieViewModel(cnpj?: string) {
     let startDate: string | undefined;
     let endDate: string | undefined;
 
-    if (values.period && values.period[0]) {
-      startDate = formatDateToYYYYMMDD(values.period[0].startDate).replace(/\//g, '-');
-      endDate = formatDateToYYYYMMDD(values.period[0].endDate).replace(/\//g, '-');
+    if (values.period?.[0]) {
+      const start = values.period[0].startDate;
+      const end = values.period[0].endDate ?? values.period[0].startDate;
+
+      startDate = formatDateToYYYYMMDD(start);
+      endDate = formatDateToYYYYMMDD(end);
     }
 
+    if (debounceTimeout.current) clearTimeout(debounceTimeout.current);
+
     currentFilters.current = {
-      search: values.search,
-      startDate,
-      endDate,
+      search: values.search?.trim() || undefined,
+      dataInicio: startDate,
+      dataFim: endDate,
     };
 
-    loadNotasFiscais(1, values.search, startDate, endDate);
+    blockDebounceRef.current = true;
+    setTimeout(() => (blockDebounceRef.current = false), 600);
 
+    setNumericAll(null);
+    setNumericDigits(null);
+
+    loadNotasFiscais(1, values.search, startDate, endDate);
     setCurrentPage(1);
-  }, [getValues, loadNotasFiscais]);
+  }, []);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: intentional one-time load
   const handleClearFilters = useCallback(() => {
@@ -192,6 +261,9 @@ export function useLybberxomieViewModel(cnpj?: string) {
     if (debounceTimeout.current) clearTimeout(debounceTimeout.current);
 
     currentFilters.current = {};
+    setNumericAll(null);
+    setNumericDigits(null);
+
     loadNotasFiscais(1);
     setCurrentPage(1);
   }, []);
@@ -221,7 +293,6 @@ export function useLybberxomieViewModel(cnpj?: string) {
 
         window.URL.revokeObjectURL(url);
       } catch (downloadError) {
-        // biome-ignore lint/suspicious/noConsole: troubleshooting
         console.error("Erro ao baixar nota:", downloadError);
         toast.error("Erro ao baixar nota fiscal");
       }
